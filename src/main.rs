@@ -469,12 +469,16 @@ fn setting_combo(
 }
 
 impl eframe::App for LauncherApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(line) = self.log_receiver.try_recv() {
             self.push_log(line);
         }
         self.check_process();
         ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
 
         if self.show_system_guide {
             let mut show_system_guide = self.show_system_guide;
