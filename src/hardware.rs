@@ -1,4 +1,7 @@
+use crate::memory::{self, MemorySnapshot};
 use sysinfo::System;
+
+const GIB: f64 = 1_073_741_824.0;
 
 #[derive(Debug, Clone)]
 pub struct GpuInfo {
@@ -10,26 +13,53 @@ pub struct GpuInfo {
 #[derive(Debug, Clone)]
 pub struct HardwareInfo {
     pub ram_gb: f64,
-    pub logical_threads: usize,
+    pub available_ram_gb: f64,
+    pub page_file_gb: f64,
+    pub commit_limit_gb: f64,
+    pub available_commit_gb: f64,
     pub gpus: Vec<GpuInfo>,
+    memory_snapshot: Option<MemorySnapshot>,
+    pub logical_threads: usize,
 }
 
 pub fn detect() -> HardwareInfo {
+    let memory_snapshot = memory::system_snapshot();
     let mut system = System::new_all().or_else(|_| System::new()).ok();
-    let ram_gb = if let Some(system) = system.as_mut() {
+
+    if let Some(system) = system.as_mut() {
         system.refresh_memory();
-        system.total_memory() as f64 / 1_073_741_824.0
-    } else {
-        0.0
-    };
-    let logical_threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+    }
+
+    let ram_bytes = memory_snapshot
+        .map(|snapshot| snapshot.physical_total_bytes)
+        .or_else(|| system.as_ref().map(System::total_memory))
+        .unwrap_or(0);
+    let available_ram_bytes = memory_snapshot
+        .map(|snapshot| snapshot.physical_available_bytes)
+        .or_else(|| system.as_ref().map(System::available_memory))
+        .unwrap_or(0);
+
+    let page_file_bytes = memory_snapshot
+        .map(MemorySnapshot::page_file_capacity_bytes)
+        .unwrap_or(0);
+    let commit_limit_bytes = memory_snapshot
+        .map(|snapshot| snapshot.commit_limit_bytes)
+        .unwrap_or(0);
+    let available_commit_bytes = memory_snapshot
+        .map(|snapshot| snapshot.commit_available_bytes)
+        .unwrap_or(0);
 
     HardwareInfo {
-        ram_gb,
-        logical_threads,
+        ram_gb: ram_bytes as f64 / GIB,
+        available_ram_gb: available_ram_bytes as f64 / GIB,
+        page_file_gb: page_file_bytes as f64 / GIB,
+        commit_limit_gb: commit_limit_bytes as f64 / GIB,
+        available_commit_gb: available_commit_bytes as f64 / GIB,
         gpus: detect_gpus(),
+        memory_snapshot,
+        logical_threads: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4),
     }
 }
 
@@ -47,7 +77,6 @@ fn detect_gpus() -> Vec<GpuInfo> {
 
     let mut gpus = Vec::new();
     for subkey_name in class_key.enum_keys().flatten() {
-        // Display adapters are normally stored in numbered keys such as 0000.
         if subkey_name.len() != 4 || !subkey_name.chars().all(|c| c.is_ascii_hexdigit()) {
             continue;
         }
@@ -72,7 +101,7 @@ fn detect_gpus() -> Vec<GpuInfo> {
 
         let vram_gb = bytes
             .filter(|value| *value > 0)
-            .map(|value| value as f64 / 1_073_741_824.0);
+            .map(|value| value as f64 / GIB);
 
         let lower = name.to_ascii_lowercase();
         let likely_integrated = lower.contains("vega")
@@ -121,9 +150,18 @@ impl HardwareInfo {
                 .join(" | ")
         };
 
+        let memory_text = if self.commit_limit_gb > 0.0 {
+            format!(
+                "{:.1} GB RAM / {:.1} GB page file / {:.1} GB commit",
+                self.ram_gb, self.page_file_gb, self.commit_limit_gb
+            )
+        } else {
+            format!("{:.1} GB RAM / commit unknown", self.ram_gb)
+        };
+
         format!(
-            "{:.1} GB RAM  |  {} logical threads  |  {}",
-            self.ram_gb, self.logical_threads, gpu_text
+            "{}  |  {} threads  |  {}",
+            memory_text, self.logical_threads, gpu_text
         )
     }
 
@@ -142,5 +180,12 @@ impl HardwareInfo {
                 name.contains("vega 11") || name.contains("radeon vega")
             })
             .map(|gpu| gpu.name.clone())
+    }
+
+    pub fn secondary_gpus(&self, primary_name: &str) -> Vec<&GpuInfo> {
+        self.gpus
+            .iter()
+            .filter(|gpu| !gpu.name.eq_ignore_ascii_case(primary_name))
+            .collect()
     }
 }
