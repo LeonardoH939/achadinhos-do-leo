@@ -1,0 +1,23 @@
+[package]
+name = "old-wolf-rx560"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Community Rust launcher inspired by Old Wolf, with an RX 560 low-memory profile"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.18.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sysinfo = "0.40.5"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
