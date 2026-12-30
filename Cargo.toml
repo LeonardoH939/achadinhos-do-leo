@@ -7,7 +7,7 @@ description = "Community Rust launcher inspired by Old Wolf, with an RX 560 low-
 license = "GPL-3.0-or-later"
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "winit/default"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow"] }
 rfd = "0.18.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
