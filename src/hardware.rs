@@ -15,10 +15,13 @@ pub struct HardwareInfo {
 }
 
 pub fn detect() -> HardwareInfo {
-    let mut system = System::new_all();
-    system.refresh_memory();
-
-    let ram_gb = system.total_memory() as f64 / 1_073_741_824.0;
+    let mut system = System::new_all().or_else(|_| System::new()).ok();
+    let ram_gb = if let Some(system) = system.as_mut() {
+        system.refresh_memory();
+        system.total_memory() as f64 / 1_073_741_824.0
+    } else {
+        0.0
+    };
     let logical_threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
