@@ -9,7 +9,7 @@ An independent Rust launcher inspired by the layout and workflow of **Old Wolf /
 - Lossless Scaling opens from its own install folder when selected.
 - Windows display-adapter detection and dedicated-memory reporting.
 - Windows physical RAM, active page-file capacity, available RAM, and system-wide commit-limit diagnostics (using GetPerformanceInfo).
-- Live system monitor refreshed about once per second: physical RAM used/available, system commit used/available, active page-file capacity, and VIctory process private memory.
+- Live system monitor refreshed about once per second: physical RAM used/available, system commit used/available, active page-file capacity, VIctory process private memory, and total CPU utilization.
 - Optional memory watchdog using the VIctory runtime process private-byte count and available physical RAM.
 - Native VIctory frame generation selection: off, 2x, or 3x; on the same GPU or a selected secondary hardware adapter.
 - Conservative profile for a 4 GB GPU and 16 GB system RAM.
@@ -53,6 +53,7 @@ The main window includes a compact live monitor intended to stay visible on a se
 - System-wide committed memory and remaining commit capacity.
 - Estimated currently active page-file capacity.
 - Private memory attributed to the VIctory runtime process.
+- Total CPU utilization across logical processors.
 
 The physical RAM and system-commit counters are system-wide and therefore include the game and other running applications. The VIctory private-memory figure is a separate per-process value; if a runtime version delegates the game to another process, that second process is not included in this individual figure. Detected GPU memory is currently adapter capacity only; live per-GPU VRAM usage is not yet reported. The launcher window can be moved to the vertical monitor while the game stays on the horizontal monitor.
 
