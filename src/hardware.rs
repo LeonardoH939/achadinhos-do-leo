@@ -131,6 +131,21 @@ fn detect_gpus() -> Vec<GpuInfo> {
 }
 
 impl HardwareInfo {
+
+    /// Refreshes volatile system-memory counters without re-enumerating display adapters.
+    pub fn refresh_memory(&mut self) {
+        let Some(snapshot) = memory::system_snapshot() else {
+            return;
+        };
+
+        self.ram_gb = snapshot.physical_total_bytes as f64 / GIB;
+        self.available_ram_gb = snapshot.physical_available_bytes as f64 / GIB;
+        self.page_file_gb = snapshot.page_file_capacity_bytes() as f64 / GIB;
+        self.commit_limit_gb = snapshot.commit_limit_bytes as f64 / GIB;
+        self.available_commit_gb = snapshot.commit_available_bytes as f64 / GIB;
+    }
+
+
     pub fn summary(&self) -> String {
         let gpu_text = if self.gpus.is_empty() {
             "GPU adapters not detected".to_string()
