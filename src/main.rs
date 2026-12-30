@@ -330,13 +330,13 @@ impl LauncherApp {
             ("VICTORY_D3D12_DRED".into(), "light".into()),
             ("VICTORY_TEXTURE_MAX".into(), self.settings.texture_max.to_string()),
             ("VICTORY_RENDER_SCALE".into(), self.settings.render_scale.clone()),
-            ("VICTORY_UPSCALER".into(), match self.settings.upscaler.as_str() {
-                "7" => "7",
-                "Off" => "0",
-                _ => "6",
-            }.into()),
         ];
 
+        match self.settings.upscaler.as_str() {
+            "6 (FSR)" => envs.push(("VICTORY_UPSCALER".into(), "6".into())),
+            "7" => envs.push(("VICTORY_UPSCALER".into(), "7".into())),
+            _ => {}
+        }
         if self.settings.adapter != "Auto (Primary GPU)" {
             envs.push(("VICTORY_D3D12_ADAPTER".into(), self.settings.adapter.clone()));
         }
@@ -424,9 +424,9 @@ impl LauncherApp {
     }
 
     fn open_launcher_folder(&mut self) {
-        let folder = config::settings_path()
-            .parent()
-            .map(Path::to_path_buf)
+        let folder = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from("."));
         if let Err(error) = std::fs::create_dir_all(&folder) {
             self.push_log(format!("Could not open launcher folder: {error}"));
