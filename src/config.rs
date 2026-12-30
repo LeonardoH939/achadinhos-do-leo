@@ -24,6 +24,12 @@ pub struct Settings {
     pub show_panel: bool,
     pub save_log: bool,
     pub sound: bool,
+    pub memory_watchdog: bool,
+    pub watchdog_max_private_gb: u32,
+    pub watchdog_min_free_ram_gb: f64,
+    pub frame_generation: String,
+    pub frame_generation_device: String,
+    pub frame_generation_secondary_gpu: String,
 }
 
 impl Default for Settings {
@@ -50,6 +56,12 @@ impl Default for Settings {
             show_panel: true,
             save_log: true,
             sound: false,
+            memory_watchdog: true,
+            watchdog_max_private_gb: 27,
+            watchdog_min_free_ram_gb: 1.5,
+            frame_generation: "Off".into(),
+            frame_generation_device: "secondary".into(),
+            frame_generation_secondary_gpu: "Auto".into(),
         }
     }
 }
