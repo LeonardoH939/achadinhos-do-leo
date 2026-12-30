@@ -1,0 +1,20 @@
+name: Windows Rust check
+
+on:
+  push:
+    branches: [ "rust-rx560-launcher" ]
+  pull_request:
+    branches: [ "rust-rx560-launcher" ]
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check build
+        run: cargo check --release
