@@ -6,6 +6,8 @@ use config::Settings;
 use eframe::egui;
 use hardware::HardwareInfo;
 use std::{
+    fs::OpenOptions,
+    io::Write,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
@@ -68,6 +70,17 @@ impl LauncherApp {
 
     fn push_log(&mut self, line: String) {
         self.logs.push(line);
+        if self.settings.save_log {
+            let path = config::settings_path().with_file_name("session.log");
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+                if let Some(last_line) = self.logs.last() {
+                    let _ = writeln!(file, "{last_line}");
+                }
+            }
+        }
         if self.logs.len() > 900 {
             let remove = self.logs.len() - 900;
             self.logs.drain(0..remove);
@@ -464,8 +477,9 @@ impl eframe::App for LauncherApp {
         ctx.request_repaint_after(Duration::from_millis(250));
 
         if self.show_system_guide {
+            let mut show_system_guide = self.show_system_guide;
             egui::Window::new("System Check & Guide")
-                .open(&mut self.show_system_guide)
+                .open(&mut show_system_guide)
                 .resizable(true)
                 .show(ctx, |ui| {
                     ui.label(egui::RichText::new("Detected hardware").strong().color(egui::Color32::from_rgb(139, 185, 254)));
@@ -489,6 +503,7 @@ impl eframe::App for LauncherApp {
                     ui.label("For dual-GPU Lossless Scaling, set Preferred GPU inside Lossless Scaling → Settings → GPU & Display.");
                     ui.label("The launcher cannot force that private application setting. Connect the output display to the Vega 11 motherboard output for the recommended secondary-GPU topology.");
                 });
+            self.show_system_guide = show_system_guide;
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -628,7 +643,7 @@ impl eframe::App for LauncherApp {
                     ui.group(|ui| {
                         ui.label(egui::RichText::new("Display, GPU and Memory Settings").strong().color(egui::Color32::from_rgb(139, 185, 254)));
                         ui.horizontal_wrapped(|ui| {
-                            setting_combo(ui, "adapter", "Primary GPU:", &mut self.settings.adapter, &["Auto (Primary GPU)"]);
+                            ui.label("Primary GPU:");
                             egui::ComboBox::from_id_salt("adapter-list")
                                 .selected_text(if self.settings.adapter == "Auto (Primary GPU)" { "Auto (Primary GPU)" } else { self.settings.adapter.as_str() })
                                 .width(180.0)
@@ -649,10 +664,10 @@ impl eframe::App for LauncherApp {
                         ui.label(egui::RichText::new("Texture and memory safeguards").strong());
                         ui.horizontal_wrapped(|ui| {
                             egui::ComboBox::from_id_salt("texture_max")
-                                .selected_text(format!("Texture size: {}", if self.settings.texture_max == 0 { "Uncapped".into() } else { format!("{} px", self.settings.texture_max) }))
+                                .selected_text(if self.settings.texture_max == 0 { "Texture size: Uncapped".to_string() } else { format!("Texture size: {} px", self.settings.texture_max) })
                                 .show_ui(ui, |ui| {
                                     for value in [256_u32, 512, 1024, 0] {
-                                        let label = if value == 0 { "Uncapped".into() } else { format!("{value} px") };
+                                        let label = if value == 0 { String::from("Uncapped") } else { format!("{value} px") };
                                         ui.selectable_value(&mut self.settings.texture_max, value, label);
                                     }
                                 });
