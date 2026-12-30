@@ -487,7 +487,7 @@ impl eframe::App for LauncherApp {
             egui::Window::new("System Check & Guide")
                 .open(&mut show_system_guide)
                 .resizable(true)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     ui.label(egui::RichText::new("Detected hardware").strong().color(egui::Color32::from_rgb(139, 185, 254)));
                     ui.label(self.hardware.summary());
                     ui.separator();
