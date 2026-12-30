@@ -1,4 +1,4 @@
-name: Windows Rust check
+name: Windows release build
 
 on:
   push:
@@ -7,14 +7,21 @@ on:
     branches: [ "rust-rx560-launcher" ]
 
 jobs:
-  check:
+  windows-release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-      - name: Format Rust sources
-        run: cargo fmt --all
-      - name: Check Windows build
-        run: cargo check --release
+          components: rustfmt
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Build Windows release executable
+        run: cargo build --release
+      - name: Upload launcher executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: old-wolf-rx560-windows-x64
+          path: target/release/old-wolf-rx560.exe
+          if-no-files-found: error
+          retention-days: 14
