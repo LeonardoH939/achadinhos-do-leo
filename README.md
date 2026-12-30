@@ -1,15 +1,17 @@
 # Old Wolf RX560 — Rust Launcher
 
-A new Rust launcher project inspired by the layout and workflow of **Old Wolf / SimLauncher** from [bymsec/victory-rx580](https://github.com/bymsec/victory-rx580). This repository contains launcher source only; it does not include the game, game data, Lossless Scaling, or the VIctory runtime binary.
+An independent Rust launcher inspired by the layout and workflow of **Old Wolf / SimLauncher** from [bymsec/victory-rx580](https://github.com/bymsec/victory-rx580). This repository contains launcher source only; it does not include the game, game data, Lossless Scaling, or the VIctory runtime binary.
 
-## Current direction
+## What is implemented
 
-- Preserve the Old Wolf dark layout and workflow: game selection, hardware summary, quick presets, display/GPU/memory settings, live output, Prepare Shaders, Play, and Stop.
-- Select the Lossless Scaling executable with a native file picker. When launched, the app uses the executable's own folder as its working directory.
-- Detect installed display adapters and their reported dedicated memory from Windows registry data.
-- Offer a conservative starting profile for a 4 GB GPU and 16 GB system RAM.
-- Use the VIctory runtime's documented environment variables for texture size, texture pool, L0 overflow, render scale, and adapter selection.
-- Recommend Radeon Vega 11 as the Lossless Scaling secondary GPU when detected, without pretending to change Lossless Scaling's own Preferred GPU setting.
+- Old Wolf-inspired dark interface with game selection, hardware summary, presets, display/GPU/memory settings, live output, Prepare Shaders, Play, and Stop.
+- Native file pickers for the game executable, VIctory runtime, and Lossless Scaling executable.
+- Lossless Scaling opens from its own install folder when selected.
+- Windows display-adapter detection and dedicated-memory reporting.
+- Windows physical RAM, page-file capacity, available RAM, and system commit-limit diagnostics.
+- Optional memory watchdog using the VIctory runtime process private-byte count and available physical RAM.
+- Native VIctory frame generation selection: off, 2x, or 3x; on the same GPU or a selected secondary hardware adapter.
+- Conservative profile for a 4 GB GPU and 16 GB system RAM.
 
 ## RX 560 / 16 GB starting profile
 
@@ -23,25 +25,53 @@ A new Rust launcher project inspired by the layout and workflow of **Old Wolf / 
 | Pool spare / staging blocks | 2 / 1 |
 | Extra room for render targets | 256 MB |
 | Extra room reserved for GPU buffers | 256 MB |
+| Memory watchdog | On |
+| Watchdog private-memory limit | 27 GB |
+| Minimum available physical RAM | 1.5 GB |
 
 These values follow the conservative 4 GB / low-system-memory profile documented in the upstream SimLauncher reference. They are starting points, not measured guarantees for an RX 560.
 
 **Important:** VICTORY_TEXTURE_MAX limits the maximum texture size selected by the runtime. VICTORY_L0_MAX_MB and the pool settings tune the runtime's allocation behavior. They do not impose a universal hardware-level VRAM quota on Windows or prevent every allocation by the game/driver.
 
+## Page file and system commit
+
+The launcher reads Windows' system commit limit and displays:
+- Physical RAM installed and currently available.
+- Page-file capacity reported by Windows.
+- Total commit limit (RAM plus page files).
+- Remaining commit capacity.
+
+The upstream Old Wolf v0.3.5 README gives a general minimum of a 24 GB page file or more for PCs with 16–24 GB RAM, while allowing a System Managed page file. Its detailed System Check guide is stricter: for a 16 GB RAM PC it lists 48 GB initial / 64 GB maximum on an SSD and warns when total commit is below 56 GB. This launcher displays the measured values and opens Windows' Virtual Memory settings; it does not silently change system paging configuration.
+
+Microsoft explains that page-file sizing depends on peak system commit and crash-dump requirements. A larger page file increases commit capacity, but it does not turn disk storage into physical RAM or guarantee that a memory-heavy game will run smoothly.
+
+## Memory watchdog
+
+The watchdog is enabled by default. Every two seconds it checks the VIctory process and available physical RAM; it stops the runtime if private memory exceeds the configured limit (27 GB by default) or available physical RAM drops below the configured floor (1.5 GB by default). These are the upstream Old Wolf v0.3.5 protection thresholds. The watchdog can be disabled in the interface, but that can allow Windows to become unresponsive if the system runs out of memory.
+
+## Frame generation options
+
+The launcher exposes the frame-generation paths present in the VIctory runtime:
+- **Off**
+- **2x / 3x on the same GPU**, using VICTORY_IGPU_FG_DEVICE=same.
+- **2x / 3x on a secondary GPU**, using VICTORY_IGPU_ADAPTER to select a distinct hardware adapter.
+
+The secondary-adapter path in VIctory v0.3.5 prefers Intel when multiple adapters are available, but its adapter selection can be filtered by name; an AMD Radeon Vega 11 can be selected when detected. This built-in runtime frame generation is separate from Lossless Scaling.
+
+Use only one frame-generation system per run: native VIctory FG or Lossless Scaling FG. Running both on top of one another is not a supported configuration.
+
 ## Lossless Scaling and Vega 11
 
-The launcher can open the selected Lossless Scaling executable directly and set its working directory to that executable's parent folder. Set the preferred adapter in the app itself:
+The launcher can open the selected Lossless Scaling executable directly and set its working directory to that executable's parent folder. Set its preferred adapter inside the application:
 
 **Lossless Scaling → Settings → GPU & Display → Preferred GPU → Radeon Vega 11**
 
-The launcher does not silently edit Lossless Scaling's private configuration or claim the GPU has switched automatically. For dual-GPU LSFG, the Lossless Scaling guide recommends routing the output display through the secondary GPU; the result depends on the motherboard display connection, RAM bandwidth, driver, resolution, and frame-generation settings.
-
-The VIctory runtime's legacy VICTORY_IGPU_FG option is intentionally not used. Lossless Scaling handles its own frame generation.
+For a dual-GPU Lossless Scaling setup, the dual-GPU guide recommends connecting the display to the secondary GPU (for the Vega 11, the motherboard video output) and selecting that GPU as Lossless Scaling's Preferred GPU. Performance depends on the APU's memory bandwidth, display connection, driver, output resolution, and LSFG mode. The launcher does not edit Lossless Scaling's private settings.
 
 ## Build (Windows)
 
 Requirements:
-- Rust stable (the current eframe release requires a recent Rust toolchain).
+- Rust stable.
 - Visual Studio Build Tools with the **Desktop development with C++** workload / MSVC linker.
 - Windows 10/11 x64.
 
@@ -56,14 +86,15 @@ The executable is written to target/release/old-wolf-rx560.exe.
 1. Select the folder containing your own game_scarlett_master.exe using **Browse Folder** or select the executable directly.
 2. Select the matching VIctory runtime executable (victory.exe or SimLauncherCore.exe) from a release you obtained separately.
 3. Optionally select the Lossless Scaling executable from its install folder.
-4. If Vega 11 is listed, launch Lossless Scaling and set its Preferred GPU manually to Vega 11.
-5. Use **Prepare Shaders** once for the selected game folder, then **PLAY**.
+4. Check the detected GPUs. For dual-GPU LSFG, set Vega 11 as Preferred GPU inside Lossless Scaling and connect the output display to the motherboard video output.
+5. Review the commit/page-file status and use the Virtual Memory Settings button if Windows needs adjustment.
+6. Use **Prepare Shaders** once for the selected game folder, then **PLAY**.
 
 No game files or proprietary runtime binaries are redistributed by this project. Use only game files and software you are legally entitled to use.
 
 ## Notes
 
-- This is an early implementation. It has not yet been built or run on the target RX 560 machine.
-- No claim is made that the game is stable or playable on the RX 560. The upstream Old Wolf project reports testing primarily on an RX 580 8 GB and recommends 32 GB RAM; a 16 GB system is below that recommendation.
-- The launcher displays detected hardware and runtime output. It does not guarantee prevention of GPU hangs, out-of-memory failures, or driver resets.
+- This is an early implementation. It has not been tested on the target RX 560 / Vega 11 PC.
+- The upstream Old Wolf project reports its primary testing on an RX 580 8 GB and recommends 32 GB RAM; a 16 GB system is below that recommendation. Page-file space can help with commit capacity but is not a substitute for physical RAM.
+- The launcher does not guarantee prevention of GPU hangs, out-of-memory failures, or driver resets.
 - The launcher source is GPL-3.0-or-later. See NOTICE.md for upstream attribution.
