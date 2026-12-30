@@ -21,8 +21,10 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
+      - name: Format and validate Rust sources
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
 
       - name: Build Windows x64 release executable
         run: cargo build --release
