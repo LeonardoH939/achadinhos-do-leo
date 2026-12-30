@@ -1,4 +1,4 @@
-name: Windows release build
+name: Windows release package
 
 on:
   push:
@@ -6,22 +6,108 @@ on:
   pull_request:
     branches: [ "rust-rx560-launcher" ]
 
+permissions:
+  contents: write
+
 jobs:
   windows-release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Format Rust sources
-        run: cargo fmt --all
-      - name: Build Windows release executable
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Build Windows x64 release executable
         run: cargo build --release
-      - name: Upload launcher executable
+
+      - name: Assemble portable test package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $packageRoot = Join-Path $PWD "dist\OldWolfRX560"
+          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+
+          Copy-Item "target\release\old-wolf-rx560.exe" $packageRoot
+          Copy-Item "README.md" $packageRoot
+          Copy-Item "NOTICE.md" $packageRoot
+          Copy-Item "LICENSE" $packageRoot
+
+          @'
+          OLD WOLF RX560 — LAUNCHER DE TESTE
+          Versão: v0.1.0-test.1
+          Sistema: Windows 10/11 x64
+
+          COMO COMEÇAR
+          1. Extraia esta pasta para um local de sua preferência.
+          2. Execute old-wolf-rx560.exe.
+          3. Em Browse Game, selecione a pasta do seu próprio jogo ou o executável game_scarlett_master.exe.
+          4. Em Browse Runtime, selecione o executável VIctory que você obteve separadamente (por exemplo, victory.exe ou SimLauncherCore.exe).
+          5. Lossless Scaling é opcional. Se estiver instalado, selecione o executável dele em Browse Lossless Scaling.
+          6. Confira os adaptadores detectados e o painel de memória antes de iniciar.
+          7. Use Prepare Shaders antes de PLAY quando for a primeira execução/configuração.
+
+          IMPORTANTE
+          - Este ZIP contém somente o launcher e seus documentos.
+          - Não inclui GTA VI, arquivos do jogo, runtime VIctory nem Lossless Scaling.
+          - Não inclui instalador adicional do .NET ou do Rust. O launcher foi compilado como executável Windows x64.
+          - O perfil RX 560 / 16 GB é experimental e ainda precisa ser testado no hardware real.
+          - O arquivo de paginação aumenta o limite de memória comprometida, mas não substitui RAM física.
+          - O watchdog de memória vem ativado por padrão. Ele pode interromper o runtime se os limites de segurança configurados forem ultrapassados.
+          - Use somente arquivos de jogo e programas que você tenha direito de utilizar.
+
+          AJUDA E CÓDIGO-FONTE
+          Repositório: https://github.com/LeonardoH939/achadinhos-do-leo
+          Branch: rust-rx560-launcher
+          Licença: GPL-3.0-or-later (consulte LICENSE)
+
+          Relate falhas incluindo o conteúdo de session.log, se disponível, e as especificações do PC.
+          '@ | Set-Content -Path (Join-Path $packageRoot "LEIA-ME-TESTE.txt") -Encoding UTF8
+
+          $zipName = "OldWolf-RX560-v0.1.0-test.1-win-x64.zip"
+          if (Test-Path $zipName) {
+            Remove-Item $zipName -Force
+          }
+          Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $zipName -CompressionLevel Optimal
+
+          if (-not (Test-Path $zipName)) {
+            throw "O pacote ZIP não foi criado."
+          }
+          Get-FileHash $zipName -Algorithm SHA256 | Format-List
+
+      - name: Upload ZIP as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: old-wolf-rx560-windows-x64
-          path: target/release/old-wolf-rx560.exe
+          name: old-wolf-rx560-test-package
+          path: OldWolf-RX560-v0.1.0-test.1-win-x64.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish GitHub pre-release asset
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-test.1
+          name: Old Wolf RX560 Launcher v0.1.0-test.1 (Teste)
+          target_commitish: rust-rx560-launcher
+          prerelease: true
+          draft: false
+          make_latest: false
+          files: OldWolf-RX560-v0.1.0-test.1-win-x64.zip
+          fail_on_unmatched_files: true
+          body: |
+            Primeira versão de teste do launcher Rust para Windows x64.
+
+            O ZIP inclui o executável, instruções em português, README, licença e avisos de terceiros.
+
+            **Não inclui** o jogo, os arquivos do jogo, o runtime VIctory nem o Lossless Scaling. Esses componentes devem ser selecionados separadamente pelo usuário.
+
+            Perfil inicial conservador para RX 560 4 GB e 16 GB de RAM. Ainda não foi validado no hardware-alvo; testes reais são necessários.
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
