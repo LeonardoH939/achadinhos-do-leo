@@ -570,9 +570,10 @@ impl eframe::App for LauncherApp {
                     ui.label(self.hardware.summary());
                     ui.separator();
                     ui.label(format!("Physical RAM: {:.1} GB total, {:.1} GB available", self.hardware.ram_gb, self.hardware.available_ram_gb));
-                    ui.label(format!("Page file capacity: {:.1} GB", self.hardware.page_file_gb));
+                    ui.label(format!("Active page-file capacity (estimated): {:.1} GB", self.hardware.page_file_gb));
                     ui.label(format!("System commit limit (RAM + page file): {:.1} GB", self.hardware.commit_limit_gb));
                     ui.label(format!("Available commit: {:.1} GB", self.hardware.available_commit_gb));
+                    ui.label("For a dynamically sized page file, this is the currently active capacity; the configured maximum may only be reached as Windows expands the file.");
                     ui.label(format!("Logical CPU threads: {}", self.hardware.logical_threads));
                     if self.hardware.ram_gb > 0.0 && self.hardware.ram_gb < 20.0 {
                         ui.colored_label(
@@ -584,6 +585,11 @@ impl eframe::App for LauncherApp {
                         ui.colored_label(
                             egui::Color32::YELLOW,
                             "System commit is below the 56 GB readiness target used by the upstream v0.3.5 launcher guide.",
+                        );
+                    } else if self.hardware.commit_limit_gb >= 56.0 {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_GREEN,
+                            "System commit limit meets the 56 GB target in the upstream v0.3.5 launcher guide.",
                         );
                     } else if self.hardware.commit_limit_gb == 0.0 {
                         ui.colored_label(egui::Color32::YELLOW, "Could not read the Windows commit limit. Verify Virtual Memory settings manually.");
