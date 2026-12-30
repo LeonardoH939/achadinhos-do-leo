@@ -9,6 +9,8 @@ pub struct MemorySnapshot {
 }
 
 impl MemorySnapshot {
+    /// Estimates active page-file capacity from the system-wide commit limit.
+    /// Windows defines the commit limit as physical memory plus page files.
     pub fn page_file_capacity_bytes(self) -> u64 {
         self.commit_limit_bytes
             .saturating_sub(self.physical_total_bytes)
@@ -30,6 +32,27 @@ mod win32 {
         ull_total_virtual: u64,
         ull_avail_virtual: u64,
         ull_avail_extended_virtual: u64,
+    }
+
+    // PERFORMANCE_INFORMATION uses SIZE_T for its counters. Keep the complete
+    // C layout so GetPerformanceInfo can return system-wide commit statistics.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct PerformanceInformation {
+        cb: u32,
+        commit_total: usize,
+        commit_limit: usize,
+        commit_peak: usize,
+        physical_total: usize,
+        physical_available: usize,
+        system_cache: usize,
+        kernel_total: usize,
+        kernel_paged: usize,
+        kernel_nonpaged: usize,
+        page_size: usize,
+        handle_count: u32,
+        process_count: u32,
+        thread_count: u32,
     }
 
     #[repr(C)]
@@ -56,6 +79,10 @@ mod win32 {
 
     #[link(name = "psapi")]
     unsafe extern "system" {
+        fn GetPerformanceInfo(
+            information: *mut PerformanceInformation,
+            size: u32,
+        ) -> i32;
         fn GetProcessMemoryInfo(
             process: *mut c_void,
             counters: *mut ProcessMemoryCountersEx,
@@ -77,16 +104,66 @@ mod win32 {
         };
 
         // SAFETY: status points to a correctly sized MEMORYSTATUSEX structure.
-        let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-        if ok == 0 {
+        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
             return None;
         }
 
+        let mut performance = PerformanceInformation {
+            cb: std::mem::size_of::<PerformanceInformation>() as u32,
+            commit_total: 0,
+            commit_limit: 0,
+            commit_peak: 0,
+            physical_total: 0,
+            physical_available: 0,
+            system_cache: 0,
+            kernel_total: 0,
+            kernel_paged: 0,
+            kernel_nonpaged: 0,
+            page_size: 0,
+            handle_count: 0,
+            process_count: 0,
+            thread_count: 0,
+        };
+
+        // PERFORMANCE_INFORMATION reports system-wide totals. GlobalMemoryStatusEx's
+        // page-file members can instead be capped by the calling process.
+        // SAFETY: performance points to a correctly sized PERFORMANCE_INFORMATION.
+        let has_system_totals = unsafe {
+            GetPerformanceInfo(
+                &mut performance,
+                std::mem::size_of::<PerformanceInformation>() as u32,
+            )
+        } != 0 && performance.page_size > 0;
+
+        let (physical_total_bytes, physical_available_bytes, commit_limit_bytes, commit_available_bytes) =
+            if has_system_totals {
+                let page_size = performance.page_size as u64;
+                let commit_limit =
+                    (performance.commit_limit as u64).saturating_mul(page_size);
+                let commit_total =
+                    (performance.commit_total as u64).saturating_mul(page_size);
+
+                (
+                    (performance.physical_total as u64).saturating_mul(page_size),
+                    (performance.physical_available as u64).saturating_mul(page_size),
+                    commit_limit,
+                    commit_limit.saturating_sub(commit_total),
+                )
+            } else {
+                // Fallback to MEMORYSTATUSEX if PSAPI is unavailable.
+                (
+                    status.ull_total_phys,
+                    status.ull_avail_phys,
+                    status.ull_total_page_file,
+                    status.ull_avail_page_file,
+                )
+            };
+
         Some(MemorySnapshot {
-            physical_total_bytes: status.ull_total_phys,
-            physical_available_bytes: status.ull_avail_phys,
-            commit_limit_bytes: status.ull_total_page_file,
-            commit_available_bytes: status.ull_avail_page_file,
+            physical_total_bytes,
+            physical_available_bytes,
+            commit_limit_bytes,
+            commit_available_bytes,
         })
     }
 
