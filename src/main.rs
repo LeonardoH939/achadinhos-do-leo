@@ -8,6 +8,7 @@ mod runner;
 use config::Settings;
 use eframe::egui;
 use hardware::HardwareInfo;
+use sysinfo::System;
 use std::{
     fs::OpenOptions,
     io::Write,
@@ -30,6 +31,8 @@ struct LauncherApp {
     last_watchdog_check: Instant,
     last_metrics_refresh: Instant,
     runtime_private_bytes: Option<u64>,
+    monitor_system: Option<System>,
+    cpu_usage_percent: Option<f32>,
 }
 
 impl LauncherApp {
@@ -44,6 +47,10 @@ impl LauncherApp {
         cc.egui_ctx.set_visuals(visuals);
 
         let hardware = hardware::detect();
+        let mut monitor_system = System::new_all().or_else(|_| System::new()).ok();
+        if let Some(system) = monitor_system.as_mut() {
+            system.refresh_cpu_usage();
+        }
         let mut settings = config::load();
 
         if settings.ls_gpu_hint == "Auto" {
@@ -83,6 +90,8 @@ impl LauncherApp {
             last_watchdog_check: Instant::now(),
             last_metrics_refresh: Instant::now(),
             runtime_private_bytes: None,
+            monitor_system,
+            cpu_usage_percent: None,
         };
         app.push_log("Old Wolf RX560 Rust Launcher started.".into());
         app.push_log("Select the game executable and the VIctory runtime to begin.".into());
@@ -510,6 +519,10 @@ impl LauncherApp {
             .child
             .as_ref()
             .and_then(|child| memory::process_private_bytes(child.id()));
+        if let Some(system) = self.monitor_system.as_mut() {
+            system.refresh_cpu_usage();
+            self.cpu_usage_percent = Some(system.global_cpu_usage());
+        }
     }
 
     fn open_virtual_memory_settings(&mut self) {
@@ -768,6 +781,28 @@ impl eframe::App for LauncherApp {
                         }
                         ui.label(
                             egui::RichText::new("System RAM includes the whole PC and game")
+                                .small()
+                                .color(egui::Color32::from_rgb(159, 176, 199)),
+                        );
+                    });
+
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("CPU usage").strong());
+                        match self.cpu_usage_percent {
+                            Some(percent) => {
+                                let fraction = (percent / 100.0).clamp(0.0, 1.0);
+                                ui.label(format!("{percent:.0}% total CPU"));
+                                ui.add(
+                                    egui::ProgressBar::new(fraction)
+                                        .text(format!("{percent:.0}%")),
+                                );
+                            }
+                            None => {
+                                ui.label("Collecting first sample...");
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new("All logical processors")
                                 .small()
                                 .color(egui::Color32::from_rgb(159, 176, 199)),
                         );
