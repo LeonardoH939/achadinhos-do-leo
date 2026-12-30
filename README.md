@@ -8,7 +8,7 @@ An independent Rust launcher inspired by the layout and workflow of **Old Wolf /
 - Native file pickers for the game executable, VIctory runtime, and Lossless Scaling executable.
 - Lossless Scaling opens from its own install folder when selected.
 - Windows display-adapter detection and dedicated-memory reporting.
-- Windows physical RAM, page-file capacity, available RAM, and system commit-limit diagnostics.
+- Windows physical RAM, active page-file capacity, available RAM, and system-wide commit-limit diagnostics (using GetPerformanceInfo).
 - Optional memory watchdog using the VIctory runtime process private-byte count and available physical RAM.
 - Native VIctory frame generation selection: off, 2x, or 3x; on the same GPU or a selected secondary hardware adapter.
 - Conservative profile for a 4 GB GPU and 16 GB system RAM.
@@ -35,13 +35,13 @@ These values follow the conservative 4 GB / low-system-memory profile documented
 
 ## Page file and system commit
 
-The launcher reads Windows' system commit limit and displays:
+The launcher reads the system-wide commit limit with GetPerformanceInfo and displays:
 - Physical RAM installed and currently available.
-- Page-file capacity reported by Windows.
+- Estimated active page-file capacity (system commit limit minus physical RAM).
 - Total commit limit (RAM plus page files).
 - Remaining commit capacity.
 
-The upstream Old Wolf v0.3.5 README gives a general minimum of a 24 GB page file or more for PCs with 16–24 GB RAM, while allowing a System Managed page file. Its detailed System Check guide is stricter: for a 16 GB RAM PC it lists 48 GB initial / 64 GB maximum on an SSD and warns when total commit is below 56 GB. This launcher displays the measured values and opens Windows' Virtual Memory settings; it does not silently change system paging configuration.
+The upstream Old Wolf v0.3.5 README gives a general minimum of a 24 GB page file or more for PCs with 16–24 GB RAM, while allowing a System Managed page file. Its detailed System Check guide is stricter: for a 16 GB RAM PC it lists 48 GB initial / 64 GB maximum on an SSD and warns when total commit is below 56 GB. This launcher displays the measured values and opens Windows' Virtual Memory settings; it does not silently change system paging configuration. With a dynamically sized page file, the displayed value is the currently active capacity, not necessarily the configured maximum.
 
 Microsoft explains that page-file sizing depends on peak system commit and crash-dump requirements. A larger page file increases commit capacity, but it does not turn disk storage into physical RAM or guarantee that a memory-heavy game will run smoothly.
 
@@ -79,7 +79,7 @@ Requirements:
 cargo build --release
 ```
 
-The executable is written to target/release/old-wolf-rx560.exe.
+The executable is written to target/release/old-wolf-rx560.exe. The GitHub Actions workflow also builds the Windows executable and uploads it as the `old-wolf-rx560-windows-x64` artifact for 14 days; open the latest successful run on the `rust-rx560-launcher` branch and download it from the Artifacts section.
 
 ## First run
 
