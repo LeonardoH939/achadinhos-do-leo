@@ -28,6 +28,8 @@ struct LauncherApp {
     status: String,
     show_system_guide: bool,
     last_watchdog_check: Instant,
+    last_metrics_refresh: Instant,
+    runtime_private_bytes: Option<u64>,
 }
 
 impl LauncherApp {
@@ -79,6 +81,8 @@ impl LauncherApp {
             status: "Idle".into(),
             show_system_guide: false,
             last_watchdog_check: Instant::now(),
+            last_metrics_refresh: Instant::now(),
+            runtime_private_bytes: None,
         };
         app.push_log("Old Wolf RX560 Rust Launcher started.".into());
         app.push_log("Select the game executable and the VIctory runtime to begin.".into());
@@ -494,6 +498,20 @@ impl LauncherApp {
         }
     }
 
+    fn refresh_live_metrics(&mut self) {
+        if self.last_metrics_refresh.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_metrics_refresh = Instant::now();
+
+        // Refresh only volatile RAM/commit counters; GPU registry enumeration stays static.
+        self.hardware.refresh_memory();
+        self.runtime_private_bytes = self
+            .child
+            .as_ref()
+            .and_then(|child| memory::process_private_bytes(child.id()));
+    }
+
     fn open_virtual_memory_settings(&mut self) {
         match Command::new("control.exe").arg("sysdm.cpl,,3").spawn() {
             Ok(_) => self.push_log("Opened Windows Virtual Memory settings. Review the page file on an SSD, then restart Windows after changes.".into()),
@@ -554,6 +572,7 @@ impl eframe::App for LauncherApp {
             self.push_log(line);
         }
         self.check_process();
+        self.refresh_live_metrics();
         ctx.request_repaint_after(Duration::from_millis(250));
     }
 
@@ -650,6 +669,116 @@ impl eframe::App for LauncherApp {
                         self.show_system_guide = true;
                     }
                 });
+            });
+
+            ui.add_space(6.0);
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("LIVE SYSTEM MONITOR")
+                            .strong()
+                            .color(egui::Color32::from_rgb(139, 185, 254)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("refreshes about every 1 second")
+                                .small()
+                                .color(egui::Color32::from_rgb(159, 176, 199)),
+                        );
+                    });
+                });
+
+                let ram_total = self.hardware.ram_gb;
+                let ram_available = self.hardware.available_ram_gb;
+                let ram_used = (ram_total - ram_available).max(0.0);
+                let ram_fraction = if ram_total > 0.0 {
+                    (ram_used / ram_total).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+
+                let commit_limit = self.hardware.commit_limit_gb;
+                let commit_available = self.hardware.available_commit_gb;
+                let commit_used = (commit_limit - commit_available).max(0.0);
+                let commit_fraction = if commit_limit > 0.0 {
+                    (commit_used / commit_limit).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Physical RAM").strong());
+                        if ram_total > 0.0 {
+                            ui.label(format!("{ram_used:.1} / {ram_total:.1} GB used"));
+                            ui.add(
+                                egui::ProgressBar::new(ram_fraction)
+                                    .text(format!("{:.0}% used", ram_fraction * 100.0)),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{ram_available:.1} GB available"))
+                                    .small()
+                                    .color(egui::Color32::from_rgb(159, 176, 199)),
+                            );
+                        } else {
+                            ui.label("Not available");
+                        }
+                    });
+
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("System commit").strong());
+                        if commit_limit > 0.0 {
+                            ui.label(format!("{commit_used:.1} / {commit_limit:.1} GB committed"));
+                            ui.add(
+                                egui::ProgressBar::new(commit_fraction)
+                                    .text(format!("{:.0}% committed", commit_fraction * 100.0)),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{commit_available:.1} GB available"))
+                                    .small()
+                                    .color(egui::Color32::from_rgb(159, 176, 199)),
+                            );
+                        } else {
+                            ui.label("Not available");
+                        }
+                    });
+
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Active page file").strong());
+                        ui.label(format!("{:.1} GB currently active", self.hardware.page_file_gb));
+                        ui.label(
+                            egui::RichText::new("Configured maximum may be higher")
+                                .small()
+                                .color(egui::Color32::from_rgb(159, 176, 199)),
+                        );
+                    });
+
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("VIctory process").strong());
+                        match self.runtime_private_bytes {
+                            Some(bytes) => {
+                                ui.label(format!("{:.2} GB private memory", bytes as f64 / 1_073_741_824.0));
+                            }
+                            None if self.child.is_some() => {
+                                ui.label("Reading process memory...");
+                            }
+                            None => {
+                                ui.label("Not running");
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new("System RAM includes the whole PC and game")
+                                .small()
+                                .color(egui::Color32::from_rgb(159, 176, 199)),
+                        );
+                    });
+                });
+
+                ui.label(
+                    egui::RichText::new("GPU entries show detected dedicated-memory capacity, not live VRAM usage. VIctory process memory is reported separately; total system RAM includes all processes.")
+                        .small()
+                        .color(egui::Color32::from_rgb(210, 153, 34)),
+                );
             });
 
             ui.add_space(8.0);
