@@ -49,6 +49,18 @@ impl LauncherApp {
                 settings.ls_gpu_hint = vega;
             }
         }
+        if settings.adapter == "Auto (Primary GPU)" {
+            if let Some(rx) = hardware.gpus.iter().find(|gpu| {
+                gpu.name.to_ascii_lowercase().contains("rx 560")
+            }) {
+                settings.adapter = rx.name.clone();
+            }
+        }
+        if settings.frame_generation_secondary_gpu == "Auto" {
+            if let Some(vega) = hardware.vega_adapter_name() {
+                settings.frame_generation_secondary_gpu = vega;
+            }
+        }
         if settings.runtime_exe.trim().is_empty() {
             settings.runtime_exe = find_runtime_near_launcher()
                 .map(|path| path.display().to_string())
@@ -767,8 +779,13 @@ impl eframe::App for LauncherApp {
                                     .width(260.0)
                                     .show_ui(ui, |ui| {
                                         ui.selectable_value(&mut self.settings.frame_generation_secondary_gpu, "Auto".into(), "Auto (runtime chooses)");
+                                        let primary_name = if self.settings.adapter == "Auto (Primary GPU)" {
+                                            self.hardware.gpus.iter().find(|gpu| !gpu.likely_integrated).map(|gpu| gpu.name.as_str()).unwrap_or("")
+                                        } else {
+                                            self.settings.adapter.as_str()
+                                        };
                                         for gpu in &self.hardware.gpus {
-                                            if self.settings.adapter != gpu.name {
+                                            if !gpu.name.eq_ignore_ascii_case(primary_name) {
                                                 ui.selectable_value(
                                                     &mut self.settings.frame_generation_secondary_gpu,
                                                     gpu.name.clone(),
