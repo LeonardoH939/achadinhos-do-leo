@@ -2,6 +2,7 @@
 
 mod config;
 mod hardware;
+mod memory;
 mod runner;
 
 use config::Settings;
@@ -13,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct LauncherApp {
@@ -26,6 +27,7 @@ struct LauncherApp {
     task_name: String,
     status: String,
     show_system_guide: bool,
+    last_watchdog_check: Instant,
 }
 
 impl LauncherApp {
@@ -64,6 +66,7 @@ impl LauncherApp {
             task_name: String::new(),
             status: "Idle".into(),
             show_system_guide: false,
+            last_watchdog_check: Instant::now(),
         };
         app.push_log("Old Wolf RX560 Rust Launcher started.".into());
         app.push_log("Select the game executable and the VIctory runtime to begin.".into());
@@ -369,7 +372,25 @@ impl LauncherApp {
             envs.push(("VICTORY_AUDIO".into(), "off".into()));
         }
 
-        // LSFG is configured by Lossless Scaling itself; do not set VIctory's legacy Intel-only iGPU FG option.
+        // Old Wolf v0.3.5 supports native VIctory frame generation on either
+        // the primary adapter ("same") or a distinct secondary hardware adapter.
+        match self.settings.frame_generation.as_str() {
+            "2x" | "3x" => {
+                let multiplier = if self.settings.frame_generation == "2x" { "2" } else { "3" };
+                envs.push(("VICTORY_IGPU_FG".into(), multiplier.into()));
+                if self.settings.frame_generation_device == "same" {
+                    envs.push(("VICTORY_IGPU_FG_DEVICE".into(), "same".into()));
+                } else if self.settings.frame_generation_secondary_gpu != "Auto" {
+                    envs.push((
+                        "VICTORY_IGPU_ADAPTER".into(),
+                        self.settings.frame_generation_secondary_gpu.clone(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+
+        // Lossless Scaling uses its own independent frame-generation settings.
         envs
     }
 
@@ -406,6 +427,44 @@ impl LauncherApp {
     }
 
     fn check_process(&mut self) {
+        if self.settings.memory_watchdog
+            && self.child.is_some()
+            && self.last_watchdog_check.elapsed() >= Duration::from_secs(2)
+        {
+            self.last_watchdog_check = Instant::now();
+
+            let process_id = self.child.as_ref().map(Child::id);
+            let private_bytes = process_id.and_then(memory::process_private_bytes);
+            let free_ram_gb = memory::system_snapshot()
+                .map(|snapshot| snapshot.physical_available_bytes as f64 / 1_073_741_824.0);
+
+            let max_private_bytes =
+                self.settings.watchdog_max_private_gb as u64 * 1_073_741_824;
+            let stop_reason = if private_bytes.is_some_and(|used| used > max_private_bytes) {
+                private_bytes.map(|used| format!(
+                    "private memory reached {:.1} GB (limit {} GB)",
+                    used as f64 / 1_073_741_824.0,
+                    self.settings.watchdog_max_private_gb
+                ))
+            } else if free_ram_gb.is_some_and(|free| free < self.settings.watchdog_min_free_ram_gb) {
+                free_ram_gb.map(|free| format!(
+                    "available physical RAM fell to {:.2} GB (minimum {:.2} GB)",
+                    free,
+                    self.settings.watchdog_min_free_ram_gb
+                ))
+            } else {
+                None
+            };
+
+            if let Some(reason) = stop_reason {
+                self.push_log(format!("MEMORY WATCHDOG: closing the runtime to protect Windows: {reason}."));
+                self.stop_engine();
+                self.status = "Stopped by memory watchdog".into();
+                self.push_log("The game/runtime was stopped by the configured memory safeguard.".into());
+                return;
+            }
+        }
+
         let finished = match self.child.as_mut() {
             Some(child) => match child.try_wait() {
                 Ok(Some(status)) => Some(format!("Process finished: {status}")),
@@ -420,6 +479,13 @@ impl LauncherApp {
             self.task_name.clear();
             self.status = "Idle".into();
             self.push_log(message);
+        }
+    }
+
+    fn open_virtual_memory_settings(&mut self) {
+        match Command::new("control.exe").arg("sysdm.cpl,,3").spawn() {
+            Ok(_) => self.push_log("Opened Windows Virtual Memory settings. Review the page file on an SSD, then restart Windows after changes.".into()),
+            Err(error) => self.push_log(format!("Could not open Virtual Memory settings: {error}")),
         }
     }
 
@@ -491,14 +557,33 @@ impl eframe::App for LauncherApp {
                     ui.label(egui::RichText::new("Detected hardware").strong().color(egui::Color32::from_rgb(139, 185, 254)));
                     ui.label(self.hardware.summary());
                     ui.separator();
-                    ui.label(format!("RAM detected: {:.1} GB", self.hardware.ram_gb));
+                    ui.label(format!("Physical RAM: {:.1} GB total, {:.1} GB available", self.hardware.ram_gb, self.hardware.available_ram_gb));
+                    ui.label(format!("Page file capacity: {:.1} GB", self.hardware.page_file_gb));
+                    ui.label(format!("System commit limit (RAM + page file): {:.1} GB", self.hardware.commit_limit_gb));
+                    ui.label(format!("Available commit: {:.1} GB", self.hardware.available_commit_gb));
                     ui.label(format!("Logical CPU threads: {}", self.hardware.logical_threads));
                     if self.hardware.ram_gb > 0.0 && self.hardware.ram_gb < 20.0 {
                         ui.colored_label(
                             egui::Color32::YELLOW,
-                            "Low system memory: upstream Old Wolf documentation recommends 32 GB RAM.",
+                            "Low system memory: upstream Old Wolf recommends 32 GB RAM. A page file increases commit capacity, but does not replace physical RAM.",
                         );
                     }
+                    if self.hardware.commit_limit_gb > 0.0 && self.hardware.commit_limit_gb < 56.0 {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "System commit is below the 56 GB readiness target used by the upstream v0.3.5 launcher guide.",
+                        );
+                    } else if self.hardware.commit_limit_gb == 0.0 {
+                        ui.colored_label(egui::Color32::YELLOW, "Could not read the Windows commit limit. Verify Virtual Memory settings manually.");
+                    }
+                    ui.separator();
+                    ui.label("Page-file guidance from Old Wolf v0.3.5 is not fully consistent: its README gives 24 GB or more (or System Managed) as a general minimum; its detailed 16 GB RAM guide suggests 48 GB initial / 64 GB maximum on an SSD and checks for 56 GB total commit. We show the measured commit limit rather than changing your page file automatically.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Open Virtual Memory Settings").clicked() {
+                            self.open_virtual_memory_settings();
+                        }
+                        ui.label("Changes normally require a Windows restart.");
+                    });
                     if self.hardware.has_4gb_or_less_gpu() {
                         ui.colored_label(
                             egui::Color32::YELLOW,
@@ -506,8 +591,9 @@ impl eframe::App for LauncherApp {
                         );
                     }
                     ui.separator();
-                    ui.label("For dual-GPU Lossless Scaling, set Preferred GPU inside Lossless Scaling → Settings → GPU & Display.");
-                    ui.label("The launcher cannot force that private application setting. Connect the output display to the Vega 11 motherboard output for the recommended secondary-GPU topology.");
+                    ui.separator();
+                    ui.label("Lossless Scaling dual-GPU: set Preferred GPU inside Lossless Scaling → Settings → GPU & Display. Its output display should be connected to the secondary GPU (for the Vega 11, use the motherboard video output).");
+                    ui.label("The launcher's native VIctory Frame Generation is separate: it can run on the same GPU or a selected secondary adapter. Do not enable both native FG and Lossless Scaling FG at the same time.");
                 });
             self.show_system_guide = show_system_guide;
         }
@@ -667,6 +753,41 @@ impl eframe::App for LauncherApp {
                             setting_combo(ui, "upscaler", "Upscaler:", &mut self.settings.upscaler, &["6 (FSR)", "7", "Off"]);
                         });
                         ui.separator();
+                        ui.separator();
+                        ui.label(egui::RichText::new("Native VIctory Frame Generation").strong());
+                        ui.horizontal_wrapped(|ui| {
+                            setting_combo(ui, "native_fg", "Frame Generation:", &mut self.settings.frame_generation, &["Off", "2x", "3x"]);
+                            setting_combo(ui, "native_fg_device", "Compute device:", &mut self.settings.frame_generation_device, &["same", "secondary"]);
+                        });
+                        if self.settings.frame_generation_device == "secondary" {
+                            ui.horizontal(|ui| {
+                                ui.label("Secondary adapter:");
+                                egui::ComboBox::from_id_salt("native_fg_adapter")
+                                    .selected_text(self.settings.frame_generation_secondary_gpu.as_str())
+                                    .width(260.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut self.settings.frame_generation_secondary_gpu, "Auto".into(), "Auto (runtime chooses)");
+                                        for gpu in &self.hardware.gpus {
+                                            if self.settings.adapter != gpu.name {
+                                                ui.selectable_value(
+                                                    &mut self.settings.frame_generation_secondary_gpu,
+                                                    gpu.name.clone(),
+                                                    gpu.name.as_str(),
+                                                );
+                                            }
+                                        }
+                                    });
+                            });
+                        }
+                        ui.label(
+                            egui::RichText::new("Same GPU uses VIctory_IGPU_FG_DEVICE=same. Secondary mode can select a Vega 11. This is separate from Lossless Scaling.")
+                                .small()
+                                .color(egui::Color32::from_rgb(159, 176, 199)),
+                        );
+                        if self.settings.frame_generation != "Off" && !self.settings.lossless_scaling_exe.trim().is_empty() {
+                            ui.colored_label(egui::Color32::YELLOW, "Choose only one frame-generation system per run: native VIctory FG or Lossless Scaling FG.");
+                        }
+
                         ui.label(egui::RichText::new("Texture and memory safeguards").strong());
                         ui.horizontal_wrapped(|ui| {
                             egui::ComboBox::from_id_salt("texture_max")
@@ -708,6 +829,7 @@ impl eframe::App for LauncherApp {
                             ui.checkbox(&mut self.settings.show_panel, "Show Compact HUD");
                             ui.checkbox(&mut self.settings.save_log, "Save Log File");
                             ui.checkbox(&mut self.settings.sound, "Enable game audio");
+                            ui.checkbox(&mut self.settings.memory_watchdog, "Memory watchdog (recommended)");
                         });
                         ui.horizontal(|ui| {
                             ui.label("Mesh Batch Size:");
@@ -715,6 +837,33 @@ impl eframe::App for LauncherApp {
                             ui.label("Ambient Light:");
                             ui.add(egui::TextEdit::singleline(&mut self.settings.ambient).desired_width(70.0));
                         });
+                        if self.settings.memory_watchdog {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Stop above private memory:");
+                                egui::ComboBox::from_id_salt("watchdog_max_private")
+                                    .selected_text(format!("{} GB", self.settings.watchdog_max_private_gb))
+                                    .show_ui(ui, |ui| {
+                                        for value in [24_u32, 25, 26, 27, 28, 29, 30] {
+                                            ui.selectable_value(&mut self.settings.watchdog_max_private_gb, value, format!("{value} GB"));
+                                        }
+                                    });
+                                ui.label("Keep at least:");
+                                egui::ComboBox::from_id_salt("watchdog_min_free")
+                                    .selected_text(format!("{:.1} GB RAM free", self.settings.watchdog_min_free_ram_gb))
+                                    .show_ui(ui, |ui| {
+                                        for value in [1.0_f64, 1.5, 2.0, 2.5, 3.0] {
+                                            ui.selectable_value(&mut self.settings.watchdog_min_free_ram_gb, value, format!("{value:.1} GB"));
+                                        }
+                                    });
+                            });
+                            ui.label(
+                                egui::RichText::new("The watchdog checks every 2 seconds and stops the VIctory runtime if either limit is crossed.")
+                                    .small()
+                                    .color(egui::Color32::from_rgb(159, 176, 199)),
+                            );
+                        } else {
+                            ui.colored_label(egui::Color32::YELLOW, "Warning: disabling the watchdog can let Windows run out of memory and freeze.");
+                        }
                     });
                 });
 
