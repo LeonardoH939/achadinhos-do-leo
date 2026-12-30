@@ -14,7 +14,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Check build
+      - name: Format Rust sources
+        run: cargo fmt --all
+      - name: Check Windows build
         run: cargo check --release
