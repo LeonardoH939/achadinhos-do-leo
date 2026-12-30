@@ -18,7 +18,6 @@ pub struct HardwareInfo {
     pub commit_limit_gb: f64,
     pub available_commit_gb: f64,
     pub gpus: Vec<GpuInfo>,
-    memory_snapshot: Option<MemorySnapshot>,
     pub logical_threads: usize,
 }
 
@@ -56,7 +55,6 @@ pub fn detect() -> HardwareInfo {
         commit_limit_gb: commit_limit_bytes as f64 / GIB,
         available_commit_gb: available_commit_bytes as f64 / GIB,
         gpus: detect_gpus(),
-        memory_snapshot,
         logical_threads: std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4),
